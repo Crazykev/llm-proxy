@@ -13,6 +13,7 @@ from app.models.responses import (
 )
 from app.models.responses_api import (
     ResponseCreateRequest,
+    ResponseAPIUsage,
     ResponseObject,
     ResponseOutputMessage,
     ResponseOutputText,
@@ -78,12 +79,33 @@ def response_object_to_chat_completion(resp: ResponseObject | dict[str, Any]) ->
     resp_id = resp.id if isinstance(resp, ResponseObject) else str(resp.get("id") or f"chatcmpl-{uuid.uuid4().hex}")
     created = resp.created if isinstance(resp, ResponseObject) else int(resp.get("created") or time.time())
     model = resp.model if isinstance(resp, ResponseObject) else str(resp.get("model") or "")
+
+    usage_payload: Any
+    if isinstance(resp, ResponseObject):
+        usage_payload = resp.usage.model_dump(exclude_none=True) if resp.usage else None
+    else:
+        usage_payload = resp.get("usage")
+    usage_model: ChatCompletionUsage | None = None
+    if isinstance(usage_payload, dict):
+        mapped = dict(usage_payload)
+        # Normalize common Responses usage keys into Chat Completions usage keys.
+        if mapped.get("prompt_tokens") is None and mapped.get("input_tokens") is not None:
+            mapped["prompt_tokens"] = mapped.get("input_tokens")
+        if mapped.get("completion_tokens") is None and mapped.get("output_tokens") is not None:
+            mapped["completion_tokens"] = mapped.get("output_tokens")
+        if mapped.get("total_tokens") is None:
+            prompt = mapped.get("prompt_tokens")
+            completion = mapped.get("completion_tokens")
+            if isinstance(prompt, int) and isinstance(completion, int):
+                mapped["total_tokens"] = prompt + completion
+        usage_model = ChatCompletionUsage(**mapped)
+
     return ChatCompletionResponse(
         id=resp_id,
         created=created,
         model=model,
         choices=[ChatCompletionChoice(index=0, message=message, finish_reason="stop")],
-        usage=None,
+        usage=usage_model,
     )
 
 
@@ -102,11 +124,10 @@ def chat_completion_to_response_object(chat: ChatCompletionResponse | dict[str, 
     except Exception:
         content = ""
 
-    usage = chat_dict.get("usage") or None
-    if isinstance(usage, dict):
-        usage_obj: ChatCompletionUsage | None = ChatCompletionUsage(**usage)
-    else:
-        usage_obj = None
+    usage_payload = chat_dict.get("usage") or None
+    usage_obj: ResponseAPIUsage | None = None
+    if isinstance(usage_payload, dict):
+        usage_obj = ResponseAPIUsage(**usage_payload)
 
     output = [
         ResponseOutputMessage(
@@ -115,4 +136,4 @@ def chat_completion_to_response_object(chat: ChatCompletionResponse | dict[str, 
         )
     ]
 
-    return ResponseObject(id=resp_id, created=created, model=model, status="completed", output=output, usage=usage_obj)  # type: ignore[arg-type]
+    return ResponseObject(id=resp_id, created=created, model=model, status="completed", output=output, usage=usage_obj)

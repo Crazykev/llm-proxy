@@ -31,8 +31,21 @@ def ensure_chat_completion(payload: Any) -> ChatCompletionResponse:
 def ensure_response_object(payload: Any) -> ResponseObject:
     obj = detect_object_type(payload)
     if obj == "response":
-        return payload if isinstance(payload, ResponseObject) else ResponseObject(**payload)
+        if isinstance(payload, ResponseObject):
+            if isinstance(payload.usage, dict):
+                from app.models.responses_api import ResponseAPIUsage
+
+                payload.usage = ResponseAPIUsage(**payload.usage)
+            return payload
+        if isinstance(payload, dict):
+            payload_copy = dict(payload)
+            usage_data = payload_copy.get("usage")
+            if isinstance(usage_data, dict):
+                from app.models.responses_api import ResponseAPIUsage
+
+                payload_copy["usage"] = ResponseAPIUsage(**usage_data)
+            return ResponseObject(**payload_copy)
+        return ResponseObject(**payload)
     if obj == "chat.completion":
         return chat_completion_to_response_object(payload)
     return ResponseObject(**payload)
-

@@ -35,6 +35,18 @@ class ResponseOutputMessage(BaseModel):
     content: list[ResponseOutputText] = Field(default_factory=list)
 
 
+class ResponseAPIUsage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    # Common token usage fields (provider/backends may add more).
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    image_tokens: int | None = None
+
+
 class ResponseObject(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -44,4 +56,4 @@ class ResponseObject(BaseModel):
     model: str
     status: str = "completed"
     output: list[ResponseOutputMessage] = Field(default_factory=list)
-
+    usage: ResponseAPIUsage | None = None
