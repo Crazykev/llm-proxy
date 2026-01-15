@@ -10,6 +10,8 @@ class ResponsesInputMessage(BaseModel):
 
     role: Literal["system", "user", "assistant", "tool", "developer"]
     content: Any
+    tool_call_id: str | None = None
+    tool_calls: Any | None = None
 
 
 class ResponseCreateRequest(BaseModel):
@@ -32,7 +34,7 @@ class ResponseOutputMessage(BaseModel):
 
     type: Literal["message"] = "message"
     role: Literal["assistant"] = "assistant"
-    content: list[ResponseOutputText] = Field(default_factory=list)
+    content: list[Any] = Field(default_factory=list)
 
 
 class ResponseAPIUsage(BaseModel):
@@ -55,5 +57,7 @@ class ResponseObject(BaseModel):
     created: int
     model: str
     status: str = "completed"
-    output: list[ResponseOutputMessage] = Field(default_factory=list)
+    # Responses API output items are heterogeneous (e.g. "message", "function_call", ...).
+    # Keep this permissive and let converters interpret the structure.
+    output: list[Any] = Field(default_factory=list)
     usage: ResponseAPIUsage | None = None

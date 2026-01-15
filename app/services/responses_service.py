@@ -3,6 +3,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+import os
+
+# LiteLLM crashes on import if LITELLM_LOG is set but empty (it does getattr(logging, "")).
+# This can happen with docker-compose env var interpolation when the variable is unset.
+if os.environ.get("LITELLM_LOG", "").strip() == "":
+    os.environ.pop("LITELLM_LOG", None)
+
 import litellm
 
 from app.config import Settings
@@ -22,7 +29,11 @@ def _to_dict(obj: Any) -> Any:
     if isinstance(obj, dict):
         return obj
     if hasattr(obj, "model_dump"):
-        return obj.model_dump()
+        # Avoid noisy Pydantic serializer warnings from third-party models.
+        try:
+            return obj.model_dump(warnings="none", serialize_as_any=True)
+        except TypeError:
+            return obj.model_dump()
     if hasattr(obj, "dict"):
         return obj.dict()
     return obj

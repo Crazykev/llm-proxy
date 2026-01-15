@@ -1,13 +1,27 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from typing import Any
 
+# LiteLLM crashes on import if LITELLM_LOG is set but empty (it does getattr(logging, "")).
+# This can happen with docker-compose env var interpolation when the variable is unset.
+if os.environ.get("LITELLM_LOG", "").strip() == "":
+    os.environ.pop("LITELLM_LOG", None)
+
 import litellm
+import structlog
 
 from app.config import Settings
+
+log = structlog.get_logger()
 from app.core.exceptions import InvalidRequestError, ProxyError, RateLimitError
-from app.models.converters import chat_to_responses, response_object_to_chat_completion
+from app.models.converters import (
+    chat_to_responses,
+    convert_tool_choice_chat_to_responses,
+    convert_tools_chat_to_responses,
+    response_object_to_chat_completion,
+)
 from app.models.requests import ChatCompletionRequest
 from app.models.responses_api import ResponseCreateRequest
 from app.services.format_converter import ensure_chat_completion
@@ -29,7 +43,14 @@ def _to_dict(obj: Any) -> Any:
     if isinstance(obj, dict):
         return obj
     if hasattr(obj, "model_dump"):
-        return obj.model_dump()
+        # Third-party models (e.g. LiteLLM / OpenAI types) sometimes contain values that
+        # don't exactly match their annotated types (notably `usage`), which triggers
+        # noisy PydanticSerializationUnexpectedValue warnings during `model_dump()`.
+        try:
+            return obj.model_dump(warnings="none", serialize_as_any=True)
+        except TypeError:
+            # Older Pydantic versions don't support these kwargs.
+            return obj.model_dump()
     if hasattr(obj, "dict"):
         return obj.dict()
     return obj
@@ -74,6 +95,14 @@ def create_responses_api(request: ResponseCreateRequest, *, settings: Settings) 
     payload["model"] = resolved_model
     payload.pop("stream", None)
     payload.pop("stream_options", None)
+    # Some clients use Chat Completions tool/tool_choice shapes even on /v1/responses.
+    # Normalize before LiteLLM forwards to upstream /v1/responses.
+    tools = convert_tools_chat_to_responses(payload.get("tools"))
+    if tools is not None:
+        payload["tools"] = tools
+    tool_choice = convert_tool_choice_chat_to_responses(payload.get("tool_choice"))
+    if tool_choice is not None:
+        payload["tool_choice"] = tool_choice
     _apply_provider_api_base(payload, resolved_model=resolved_model, settings=settings)
 
     try:
@@ -94,12 +123,21 @@ def stream_responses_api(request: ResponseCreateRequest, *, settings: Settings) 
     payload["model"] = resolved_model
     payload["stream"] = True
     payload.pop("stream_options", None)
+    # Some clients use Chat Completions tool/tool_choice shapes even on /v1/responses.
+    tools = convert_tools_chat_to_responses(payload.get("tools"))
+    if tools is not None:
+        payload["tools"] = tools
+    tool_choice = convert_tool_choice_chat_to_responses(payload.get("tool_choice"))
+    if tool_choice is not None:
+        payload["tool_choice"] = tool_choice
     _apply_provider_api_base(payload, resolved_model=resolved_model, settings=settings)
 
     try:
-        return litellm.responses(**payload)  # type: ignore[attr-defined]
+        events = litellm.responses(**payload)  # type: ignore[attr-defined]
     except Exception as exc:
         raise _raise_as_proxy_error(exc) from exc
+
+    return events
 
 
 def create_chat_completion(request: ChatCompletionRequest, *, settings: Settings) -> Any:
@@ -124,6 +162,12 @@ def create_chat_completion(request: ChatCompletionRequest, *, settings: Settings
     try:
         resp = litellm.completion(**payload)
     except Exception as exc:
+        log.error(
+            "litellm.completion.error",
+            error=str(exc),
+            error_type=type(exc).__name__,
+            status_code=getattr(exc, "status_code", None),
+        )
         raise _raise_as_proxy_error(exc) from exc
 
     normalized = ensure_chat_completion(_to_dict(resp))

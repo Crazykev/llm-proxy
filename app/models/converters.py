@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from typing import Any, cast
@@ -20,6 +21,164 @@ from app.models.responses_api import (
     ResponsesInputMessage,
 )
 
+def convert_tools_chat_to_responses(tools: Any) -> Any:
+    """
+    Convert Chat Completions-style tools to Responses API-style tools.
+
+    Chat Completions typically uses:
+      {"type":"function","function":{"name":...,"description":...,"parameters":...,"strict":...}}
+
+    Responses API expects a flattened schema:
+      {"type":"function","name":...,"description":...,"parameters":...,"strict":...}
+    """
+    if not isinstance(tools, list):
+        return tools
+    converted: list[Any] = []
+    for tool in tools:
+        if not isinstance(tool, dict):
+            converted.append(tool)
+            continue
+        tool_dict = dict(tool)
+
+        if tool_dict.get("type") == "function":
+            function = tool_dict.get("function")
+
+            # If the tool is already flattened, keep it as-is (but normalize schema key).
+            if "name" in tool_dict and not isinstance(function, dict):
+                if "parameters" not in tool_dict and "input_schema" in tool_dict:
+                    tool_dict["parameters"] = tool_dict.pop("input_schema")
+                converted.append(tool_dict)
+                continue
+
+            # Convert nested function shape -> flattened Responses API shape.
+            if isinstance(function, dict):
+                function_dict = dict(function)
+                name = tool_dict.get("name") or function_dict.get("name")
+                description = tool_dict.get("description") or function_dict.get("description")
+                strict = tool_dict.get("strict") if "strict" in tool_dict else function_dict.get("strict")
+                parameters = tool_dict.get("parameters")
+                if parameters is None:
+                    parameters = function_dict.get("parameters")
+                if parameters is None:
+                    parameters = function_dict.get("input_schema")
+
+                flattened = dict(tool_dict)
+                flattened.pop("function", None)
+                flattened.pop("input_schema", None)
+                if name is not None:
+                    flattened["name"] = name
+                if description is not None:
+                    flattened["description"] = description
+                if parameters is not None:
+                    flattened["parameters"] = parameters
+                if strict is not None:
+                    flattened["strict"] = strict
+                converted.append(flattened)
+                continue
+
+        converted.append(tool_dict)
+    return converted
+
+
+def convert_tools_responses_to_chat(tools: Any) -> Any:
+    """
+    Convert Responses API-style tools to Chat Completions-style tools.
+
+    Responses API typically uses:
+      {"type":"function","name":...,"description":...,"parameters":...,"strict":...}
+
+    Chat Completions expects:
+      {"type":"function","function":{"name":...,"description":...,"parameters":...,"strict":...}}
+    """
+    if not isinstance(tools, list):
+        return tools
+    converted: list[Any] = []
+    for tool in tools:
+        if not isinstance(tool, dict):
+            converted.append(tool)
+            continue
+        tool_dict = dict(tool)
+
+        if tool_dict.get("type") == "function":
+            function = tool_dict.get("function")
+
+            # Nested function schema (Chat-style) might already be present; just normalize schema key.
+            if isinstance(function, dict):
+                function_dict = dict(function)
+                if "parameters" not in function_dict and "input_schema" in function_dict:
+                    function_dict["parameters"] = function_dict.pop("input_schema")
+                tool_dict["function"] = function_dict
+                converted.append(tool_dict)
+                continue
+
+            # Flattened Responses schema -> nested Chat schema.
+            if "name" in tool_dict:
+                function_dict: dict[str, Any] = {"name": tool_dict.get("name")}
+                if "description" in tool_dict:
+                    function_dict["description"] = tool_dict.get("description")
+                if "parameters" in tool_dict:
+                    function_dict["parameters"] = tool_dict.get("parameters")
+                elif "input_schema" in tool_dict:
+                    function_dict["parameters"] = tool_dict.get("input_schema")
+                if "strict" in tool_dict:
+                    function_dict["strict"] = tool_dict.get("strict")
+
+                nested = dict(tool_dict)
+                for k in ("name", "description", "parameters", "input_schema", "strict"):
+                    nested.pop(k, None)
+                nested["function"] = function_dict
+                converted.append(nested)
+                continue
+
+        converted.append(tool_dict)
+    return converted
+
+
+def convert_tool_choice_chat_to_responses(tool_choice: Any) -> Any:
+    # Chat Completions may use: {"type":"function","function":{"name":"..."}}.
+    # Responses API expects: {"type":"function","name":"..."}.
+    if not isinstance(tool_choice, dict):
+        return tool_choice
+    tc = dict(tool_choice)
+    if tc.get("type") != "function":
+        return tool_choice
+    name = tc.get("name")
+    function = tc.get("function")
+    if name is None and isinstance(function, dict):
+        name = function.get("name")
+    if name is None:
+        return tool_choice
+    out: dict[str, Any] = {"type": "function", "name": name}
+    for k, v in tc.items():
+        if k in ("type", "name", "function"):
+            continue
+        out[k] = v
+    return out
+
+
+def convert_tool_choice_responses_to_chat(tool_choice: Any) -> Any:
+    if isinstance(tool_choice, str) and tool_choice == "required":
+        return "auto"
+    # Responses API may use: {"type":"function","name":"..."}.
+    # Chat Completions expects: {"type":"function","function":{"name":"..."}}.
+    if not isinstance(tool_choice, dict):
+        return tool_choice
+    tc = dict(tool_choice)
+    if tc.get("type") != "function":
+        return tool_choice
+    name = tc.get("name")
+    function = tc.get("function")
+    if name is None and isinstance(function, dict):
+        name = function.get("name")
+    if name is None:
+        return tool_choice
+    out: dict[str, Any] = {"type": "function", "function": {"name": name}}
+    for k, v in tc.items():
+        if k in ("type", "name", "function"):
+            continue
+        out[k] = v
+    return out
+
 
 def chat_to_responses(chat: ChatCompletionRequest) -> ResponseCreateRequest:
     payload = chat.model_dump(exclude_none=True)
@@ -27,11 +186,64 @@ def chat_to_responses(chat: ChatCompletionRequest) -> ResponseCreateRequest:
     stream = bool(payload.pop("stream", False))
     model = str(payload.pop("model", chat.model))
 
+    tools = convert_tools_chat_to_responses(payload.pop("tools", None))
+    tool_choice = convert_tool_choice_chat_to_responses(payload.pop("tool_choice", None))
+
     # Always use list format for broad backend compatibility.
-    input_value: list[ResponsesInputMessage] = [
-        ResponsesInputMessage(role=m.get("role", "user"), content=m.get("content"))
-        for m in messages
-    ]
+    #
+    # Important: Chat Completions can include assistant `tool_calls` and `tool` role messages.
+    # Many Responses API implementations do NOT accept `tool_calls` as a field on input messages.
+    # Instead, represent tool calls / outputs as typed input items.
+    input_value: list[dict[str, Any]] = []
+    for m in messages:
+        msg = dict(m) if isinstance(m, dict) else (m.model_dump(exclude_none=True) if hasattr(m, "model_dump") else {})
+        role = str(msg.get("role") or "user")
+        content = msg.get("content")
+
+        # Convert assistant tool calls into typed input items.
+        tool_calls = msg.get("tool_calls")
+        if role == "assistant" and isinstance(tool_calls, list):
+            # Preserve any assistant text content (if present).
+            if content not in (None, ""):
+                input_value.append({"role": "assistant", "content": content})
+
+            for tc in tool_calls:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                call_id = str(tc.get("id") or tc.get("call_id") or f"call_{uuid.uuid4().hex}")
+                name = fn.get("name") or tc.get("name")
+                arguments = fn.get("arguments") or tc.get("arguments") or ""
+                input_value.append(
+                    {
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": str(name or ""),
+                        "arguments": str(arguments or ""),
+                    }
+                )
+            continue
+
+        # Convert tool outputs into typed input items.
+        if role == "tool":
+            call_id = msg.get("tool_call_id") or msg.get("call_id") or msg.get("id")
+            output = content
+            if not isinstance(output, str):
+                output = json.dumps(output, ensure_ascii=False, default=str)
+            if call_id is not None:
+                input_value.append({"type": "function_call_output", "call_id": str(call_id), "output": output})
+            else:
+                # Fallback: send as plain text input if we can't link it to a call.
+                input_value.append({"role": "user", "content": output})
+            continue
+
+        # Default: keep only role + content to avoid unknown-parameter rejections upstream.
+        input_value.append({"role": role, "content": content})
+
+    if tools is not None:
+        payload["tools"] = tools
+    if tool_choice is not None:
+        payload["tool_choice"] = tool_choice
 
     return ResponseCreateRequest(**{**payload, "model": model, "input": input_value, "stream": stream})
 
@@ -42,6 +254,9 @@ def responses_to_chat(responses: ResponseCreateRequest) -> ChatCompletionRequest
     stream = bool(payload.pop("stream", False))
     model = str(payload.pop("model", responses.model))
 
+    tools = convert_tools_responses_to_chat(payload.pop("tools", None))
+    tool_choice = convert_tool_choice_responses_to_chat(payload.pop("tool_choice", None))
+
     if isinstance(input_value, str):
         messages = [ChatMessage(role="user", content=input_value)]
     else:
@@ -49,17 +264,29 @@ def responses_to_chat(responses: ResponseCreateRequest) -> ChatCompletionRequest
         messages = []
         for item in items:
             if isinstance(item, ResponsesInputMessage):
-                messages.append(ChatMessage(role=item.role, content=item.content))
+                item_payload: dict[str, Any] = item.model_dump(exclude_none=True)
+                item_payload.setdefault("content", item.content)
+                messages.append(ChatMessage(**{**item_payload, "role": item.role, "content": item_payload.get("content")}))
             elif isinstance(item, dict):
-                role = item.get("role", "user")
-                content = item.get("content")
-                messages.append(ChatMessage(role=role, content=content))
+                item_payload = dict(item)
+                item_payload.setdefault("role", "user")
+                item_payload.setdefault("content", None)
+                messages.append(ChatMessage(**item_payload))
+
+    if tools is not None:
+        payload["tools"] = tools
+    if tool_choice is not None:
+        payload["tool_choice"] = tool_choice
+
     return ChatCompletionRequest(**{**payload, "model": model, "messages": messages, "stream": stream})
 
 
-def _extract_response_output_text(resp: ResponseObject | dict[str, Any]) -> str:
+def _extract_response_output_text_and_tool_calls(
+    resp: ResponseObject | dict[str, Any],
+) -> tuple[str, list[dict[str, Any]]]:
     output = resp.output if isinstance(resp, ResponseObject) else resp.get("output", [])
     chunks: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
     for item in output or []:
         if isinstance(item, ResponseOutputMessage):
             for part in item.content:
@@ -67,15 +294,49 @@ def _extract_response_output_text(resp: ResponseObject | dict[str, Any]) -> str:
                     chunks.append(part.text)
                 elif isinstance(part, dict) and part.get("type") == "output_text":
                     chunks.append(str(part.get("text", "")))
+                elif isinstance(part, dict) and part.get("type") == "function_call":
+                    tool_calls.append(_response_function_call_part_to_chat_tool_call(part))
+        elif isinstance(item, dict) and item.get("type") == "function_call":
+            # Some providers return tool calls as top-level output items rather than as
+            # parts inside a "message" output item.
+            tool_calls.append(_response_function_call_part_to_chat_tool_call(item))
         elif isinstance(item, dict) and item.get("type") == "message":
             for part in item.get("content", []) or []:
                 if isinstance(part, dict) and part.get("type") == "output_text":
                     chunks.append(str(part.get("text", "")))
-    return "".join(chunks)
+                elif isinstance(part, dict) and part.get("type") == "function_call":
+                    tool_calls.append(_response_function_call_part_to_chat_tool_call(part))
+    return "".join(chunks), tool_calls
+
+
+def _response_function_call_part_to_chat_tool_call(part: dict[str, Any]) -> dict[str, Any]:
+    call_id = part.get("id") or part.get("call_id") or f"call_{uuid.uuid4().hex}"
+    name = part.get("name")
+    arguments = part.get("arguments")
+    if name is None and isinstance(part.get("function"), dict):
+        name = part["function"].get("name")
+    if arguments is None and isinstance(part.get("function"), dict):
+        arguments = part["function"].get("arguments")
+    return {
+        "id": str(call_id),
+        "type": "function",
+        "function": {
+            "name": str(name or ""),
+            "arguments": str(arguments or ""),
+        },
+    }
 
 
 def response_object_to_chat_completion(resp: ResponseObject | dict[str, Any]) -> ChatCompletionResponse:
-    message = ChatCompletionResponseMessage(role="assistant", content=_extract_response_output_text(resp))
+    output_text, tool_calls = _extract_response_output_text_and_tool_calls(resp)
+    resp_status = resp.status if isinstance(resp, ResponseObject) else str(resp.get("status") or "")
+    finish_reason = "tool_calls" if (resp_status == "requires_action" or tool_calls) else "stop"
+
+    message = ChatCompletionResponseMessage(
+        role="assistant",
+        content=output_text or None,
+        tool_calls=tool_calls or None,
+    )
     resp_id = resp.id if isinstance(resp, ResponseObject) else str(resp.get("id") or f"chatcmpl-{uuid.uuid4().hex}")
     created = resp.created if isinstance(resp, ResponseObject) else int(resp.get("created") or time.time())
     model = resp.model if isinstance(resp, ResponseObject) else str(resp.get("model") or "")
@@ -104,7 +365,7 @@ def response_object_to_chat_completion(resp: ResponseObject | dict[str, Any]) ->
         id=resp_id,
         created=created,
         model=model,
-        choices=[ChatCompletionChoice(index=0, message=message, finish_reason="stop")],
+        choices=[ChatCompletionChoice(index=0, message=message, finish_reason=finish_reason)],
         usage=usage_model,
     )
 
@@ -116,11 +377,16 @@ def chat_completion_to_response_object(chat: ChatCompletionResponse | dict[str, 
     model = str(chat_dict.get("model") or "")
 
     content = ""
+    tool_calls: Any = None
+    finish_reason: str | None = None
     try:
         choices = chat_dict.get("choices") or []
         if choices:
-            message = choices[0].get("message") or {}
+            choice0 = choices[0] or {}
+            message = choice0.get("message") or {}
             content = str(message.get("content") or "")
+            tool_calls = message.get("tool_calls")
+            finish_reason = choice0.get("finish_reason")
     except Exception:
         content = ""
 
@@ -129,11 +395,42 @@ def chat_completion_to_response_object(chat: ChatCompletionResponse | dict[str, 
     if isinstance(usage_payload, dict):
         usage_obj = ResponseAPIUsage(**usage_payload)
 
+    content_items: list[Any] = []
+    if content:
+        content_items.append({"type": "output_text", "text": content})
+
+    function_call_items: list[dict[str, Any]] = []
+    if isinstance(tool_calls, list):
+        for tool_call in tool_calls:
+            if not isinstance(tool_call, dict):
+                continue
+            function = tool_call.get("function")
+            name = None
+            arguments = None
+            if isinstance(function, dict):
+                name = function.get("name")
+                arguments = function.get("arguments")
+            if name is None:
+                name = tool_call.get("name")
+            if arguments is None:
+                arguments = tool_call.get("arguments")
+            function_call_items.append(
+                {
+                    "type": "function_call",
+                    "id": str(tool_call.get("id") or f"call_{uuid.uuid4().hex}"),
+                    "name": str(name or ""),
+                    "arguments": str(arguments or ""),
+                }
+            )
+
+    content_items.extend(function_call_items)
+
+    status = "requires_action" if (finish_reason == "tool_calls" or function_call_items) else "completed"
     output = [
         ResponseOutputMessage(
             role="assistant",
-            content=[ResponseOutputText(text=content)],
+            content=content_items or [{"type": "output_text", "text": ""}],
         )
     ]
 
-    return ResponseObject(id=resp_id, created=created, model=model, status="completed", output=output, usage=usage_obj)
+    return ResponseObject(id=resp_id, created=created, model=model, status=status, output=output, usage=usage_obj)

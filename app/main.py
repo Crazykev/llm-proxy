@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import warnings
 import structlog
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -17,6 +18,7 @@ from app.core.errors import (
     validation_exception_handler,
 )
 from app.core.exceptions import ProxyError
+from app.services.litellm_patches import patch_responses_api_usage_rewrite
 
 
 log = structlog.get_logger()
@@ -26,7 +28,29 @@ log = structlog.get_logger()
 async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.settings = settings
-    log.info("llm_proxy.startup", host=settings.host, port=settings.port)
+
+    if settings.patch_litellm_responses_usage_rewrite:
+        ok = patch_responses_api_usage_rewrite()
+        log.info("llm_proxy.litellm_patch", patch="responses_api_usage_rewrite", applied=ok)
+
+    if settings.suppress_pydantic_serializer_warnings:
+        # LiteLLM/OpenAI response objects can contain type mismatches (e.g. `usage` as a dict)
+        # that trigger Pydantic v2 serialization warnings. This does not affect the JSON output.
+        warnings.filterwarnings(
+            "ignore",
+            category=UserWarning,
+            module=r"pydantic\\.main",
+            message=r"^Pydantic serializer warnings:",
+        )
+
+    # LiteLLM debug logging is controlled via LITELLM_LOG environment variable
+    # We also call _turn_on_debug() to fully enable debugging and suppress warnings
+    if settings.is_debug_enabled():
+        import litellm
+        litellm._turn_on_debug()
+        log.info("llm_proxy.debug_enabled", litellm_debug_via_env=True)
+
+    log.info("llm_proxy.startup", host=settings.host, port=settings.port, log_level=settings.log_level)
     yield
     log.info("llm_proxy.shutdown")
 
@@ -54,4 +78,3 @@ app.include_router(v1_router)
 @app.get("/healthz")
 def healthz():
     return {"status": "ok"}
-

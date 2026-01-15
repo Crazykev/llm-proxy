@@ -53,8 +53,16 @@ class Settings(BaseSettings):
 
     host: str = Field(default="0.0.0.0")
     port: int = Field(default=8000)
-    log_level: str = Field(default="info")
+    log_level: str = Field(default="info", description="Log level: debug, info, warning, error")
     cors_allow_origins: str = Field(default="*", description="Comma-separated origins or '*'")
+    suppress_pydantic_serializer_warnings: bool = Field(
+        default=True,
+        description="Suppress noisy Pydantic v2 serializer warnings from some third-party response objects.",
+    )
+    patch_litellm_responses_usage_rewrite: bool = Field(
+        default=True,
+        description="Patch LiteLLM logging to avoid rewriting Responses API usage into chat usage (prevents Pydantic warnings).",
+    )
 
     def get_api_keys(self) -> list[str]:
         keys = [k.strip() for k in self.api_keys.split(",") if k.strip()]
@@ -95,6 +103,10 @@ class Settings(BaseSettings):
         if value not in ("chat_completions", "responses"):
             return "chat_completions"
         return value
+
+    def is_debug_enabled(self) -> bool:
+        """Returns True if log level is debug"""
+        return self.log_level.strip().lower() == "debug"
 
 
 def get_settings() -> Settings:

@@ -29,6 +29,9 @@ def ensure_chat_completion(payload: Any) -> ChatCompletionResponse:
 
 
 def ensure_response_object(payload: Any) -> ResponseObject:
+    import time
+    import uuid
+
     obj = detect_object_type(payload)
     if obj == "response":
         if isinstance(payload, ResponseObject):
@@ -39,6 +42,13 @@ def ensure_response_object(payload: Any) -> ResponseObject:
             return payload
         if isinstance(payload, dict):
             payload_copy = dict(payload)
+            # Ensure required fields have defaults
+            payload_copy.setdefault("id", f"resp_{uuid.uuid4().hex}")
+            payload_copy.setdefault("created", int(time.time()))
+            payload_copy.setdefault("model", "unknown")
+            payload_copy.setdefault("status", "completed")
+            payload_copy.setdefault("output", [])
+
             usage_data = payload_copy.get("usage")
             if isinstance(usage_data, dict):
                 from app.models.responses_api import ResponseAPIUsage
@@ -48,4 +58,14 @@ def ensure_response_object(payload: Any) -> ResponseObject:
         return ResponseObject(**payload)
     if obj == "chat.completion":
         return chat_completion_to_response_object(payload)
+
+    # For unknown types, add defaults
+    if isinstance(payload, dict):
+        payload_copy = dict(payload)
+        payload_copy.setdefault("id", f"resp_{uuid.uuid4().hex}")
+        payload_copy.setdefault("created", int(time.time()))
+        payload_copy.setdefault("model", "unknown")
+        payload_copy.setdefault("status", "completed")
+        payload_copy.setdefault("output", [])
+        return ResponseObject(**payload_copy)
     return ResponseObject(**payload)
