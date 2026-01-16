@@ -1,0 +1,52 @@
+version: "1.0"
+description: "Streaming Chat Completions tool calling (SSE)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Streaming chat completion emits tool call deltas"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      stream: true
+      messages:
+        - role: "user"
+          content: "What's the weather in Tokyo?"
+      tools:
+        - type: "function"
+          function:
+            name: "get_weather"
+            description: "Get the current weather for a location"
+            parameters:
+              type: "object"
+              properties:
+                location:
+                  type: "string"
+                  description: "City name"
+              required: ["location"]
+      tool_choice: "required"
+    expect:
+      status_code: 200
+      response_type: "sse"
+      streaming:
+        first_chunk:
+          - path: "$.object"
+            value: "chat.completion.chunk"
+        last_chunk:
+          - path: "$.choices[0].finish_reason"
+            value: "tool_calls"
+        all_chunks:
+          - path: "$.object"
+            value: "chat.completion.chunk"
+        any_chunks:
+          - path: "$.choices[0].delta.tool_calls[0].type"
+            value: "function"
+          - path: "$.choices[0].delta.tool_calls[0].id"
+            type: "string"
+          - path: "$.choices[0].delta.tool_calls[0].function.name"
+            value: "get_weather"
+          - path: "$.choices[0].delta.tool_calls[0].function.arguments"
+            type: "string"

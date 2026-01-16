@@ -7,6 +7,18 @@ FastAPI proxy that exposes **both** OpenAI-style APIs to clients:
 
 It routes requests to upstream providers through `litellm`.
 
+## Endpoints
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| GET | `/healthz` | - | Health check |
+| POST | `/v1/chat/completions` | Bearer | Chat Completions; SSE streaming when `stream=true` |
+| POST | `/v1/responses` | Bearer | Responses API; SSE streaming when `stream=true` |
+| GET | `/v1/models` | Bearer | List model IDs (aliases + resolved IDs) |
+| GET | `/docs` | - | Swagger UI (FastAPI) |
+| GET | `/redoc` | - | ReDoc (FastAPI) |
+| GET | `/openapi.json` | - | OpenAPI schema (FastAPI) |
+
 ## Architecture / behavior
 
 - **Client-facing APIs**: This service supports both Chat Completions and Responses API formats.
@@ -126,6 +138,31 @@ Azure OpenAI is not always a drop-in `OPENAI_API_BASE` replacement because the U
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
+
+## Testing
+
+Install test dependencies:
+
+```bash
+pip install -r tests/requirements-test.txt
+```
+
+Run scenario tests (starts/stops `docker-compose` by default):
+
+```bash
+./test_scenarios.py
+```
+
+Common commands:
+
+```bash
+./test_scenarios.py --list
+./test_scenarios.py basic_chat
+./test_scenarios.py --backend openai:responses
+./test_scenarios.py --no-docker --url http://localhost:8000
+```
+
+Coverage includes basic requests (`/v1/chat/completions`, `/v1/responses`), streaming (SSE), and format conversion between Chat/Responses APIs (both directions).
 
 ## Testing with curl
 

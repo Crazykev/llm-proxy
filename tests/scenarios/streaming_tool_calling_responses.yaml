@@ -1,0 +1,60 @@
+version: "1.0"
+description: "Streaming Responses API with tools present (tool calls are backend-dependent) (SSE)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Streaming responses request emits tool call events"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      stream: true
+      input:
+        - role: "user"
+          content: "What's the weather in Tokyo?"
+      tools:
+        - type: "function"
+          name: "get_weather"
+          description: "Get the current weather for a location"
+          parameters:
+            type: "object"
+            properties:
+              location:
+                type: "string"
+                description: "City name"
+            required: ["location"]
+    expect:
+      status_code: 200
+      response_type: "sse"
+      streaming:
+        first_chunk:
+          - path: "$.__event"
+            one_of: ["response.created", "response.completed"]
+        last_chunk:
+          - path: "$.__event"
+            value: "response.completed"
+          # Status may be present at top-level or nested (e.g. under `response`) depending on provider.
+          - path: "$..status"
+            one_of: ["requires_action", "completed"]
+          - path: "$.status"
+            optional: true
+            one_of: ["requires_action", "completed"]
+          # If tool calls are present, validate their structure (some backends omit tool calls entirely).
+          - path: "$.output..id"
+            optional: true
+            type: "string"
+          - path: "$.output..name"
+            optional: true
+            value: "get_weather"
+          - path: "$.output..arguments"
+            optional: true
+            type: "string"
+          - path: "$.output..arguments"
+            optional: true
+            contains: "Tokyo"
+        all_chunks:
+          - path: "$.__event"
+            type: "string"

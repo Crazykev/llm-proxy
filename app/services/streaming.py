@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import time
 import uuid
 from collections.abc import Generator, Iterable
 from typing import Any
+
+log = logging.getLogger(__name__)
+_STREAMING_DEBUG = os.environ.get("LLM_PROXY_STREAMING_DEBUG", "").strip().lower() in ("1", "true", "yes")
 
 
 def _to_dict(obj: Any) -> Any:
@@ -77,6 +82,12 @@ def chat_chunks_from_responses_events(
 
     for event in events:
         name, data = _responses_event_name_and_data(event)
+        if _STREAMING_DEBUG:
+            log.debug(
+                "[stream] responses-event name=%s data_keys=%s",
+                name,
+                list(data.keys()) if isinstance(data, dict) else "not-dict",
+            )
         if not sent_role:
             sent_role = True
             yield {
@@ -103,13 +114,28 @@ def chat_chunks_from_responses_events(
                     "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": None}],
                 }
 
-        if name == "response.function_call.added":
-            call_payload: Any = data
-            if isinstance(data, dict):
-                if isinstance(data.get("item"), dict):
-                    call_payload = data.get("item")
-                elif isinstance(data.get("function_call"), dict):
-                    call_payload = data.get("function_call")
+        if name in ("response.output_item.added", "response.function_call.added"):
+            # OpenAI Responses streaming uses `response.output_item.added` with `item.type=function_call`.
+            # Keep `response.function_call.added` for compatibility with older/alternate emitters.
+            call_payload: Any = None
+
+            if name == "response.output_item.added":
+                item: Any = None
+                if isinstance(data, dict):
+                    if isinstance(data.get("item"), dict):
+                        item = data.get("item")
+                    elif isinstance(data.get("data"), dict) and isinstance(data["data"].get("item"), dict):
+                        item = data["data"].get("item")
+                if isinstance(item, dict) and str(item.get("type") or "") in ("function_call", "tool_call"):
+                    call_payload = item
+            else:
+                call_payload = data
+                if isinstance(data, dict):
+                    if isinstance(data.get("item"), dict):
+                        call_payload = data.get("item")
+                    elif isinstance(data.get("function_call"), dict):
+                        call_payload = data.get("function_call")
+
             if isinstance(call_payload, dict):
                 call_id = str(call_payload.get("id") or call_payload.get("call_id") or f"call_{uuid.uuid4().hex}")
                 if call_id not in tool_call_id_to_index:
@@ -153,7 +179,7 @@ def chat_chunks_from_responses_events(
             call_id: str | None = None
             delta: str | None = None
             if isinstance(data, dict):
-                call_id = data.get("call_id") or data.get("id")
+                call_id = data.get("call_id") or data.get("item_id") or data.get("id")
                 if isinstance(data.get("delta"), str):
                     delta = data.get("delta")
                 elif isinstance(data.get("data"), dict) and isinstance(data["data"].get("delta"), str):
@@ -189,8 +215,74 @@ def chat_chunks_from_responses_events(
         if name in ("response.completed", "response.failed", "response.cancelled"):
             if name == "response.completed" and isinstance(data, dict):
                 resp_payload: Any = data.get("response") if isinstance(data.get("response"), dict) else data
-                if isinstance(resp_payload, dict) and str(resp_payload.get("status") or "") == "requires_action":
-                    saw_tool_calls = True
+                if isinstance(resp_payload, dict):
+                    # Some emitters do not stream tool-call deltas, but do include the tool calls in the final
+                    # `response.completed` payload. Synthesize chat.completion.chunk tool-call deltas from it.
+                    tool_calls = _extract_tool_calls_from_response_payload(resp_payload)
+                    if tool_calls:
+                        for tc in tool_calls:
+                            call_id = str(tc.get("id") or tc.get("call_id") or f"call_{uuid.uuid4().hex}")
+                            if call_id not in tool_call_id_to_index:
+                                tool_call_id_to_index[call_id] = len(tool_call_id_to_index)
+                            call_index = tool_call_id_to_index[call_id]
+
+                            fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                            name_value = fn.get("name") or tc.get("name")
+                            args_value = fn.get("arguments") or tc.get("arguments") or ""
+                            if isinstance(name_value, str):
+                                tool_call_id_to_name[call_id] = name_value
+
+                            saw_tool_calls = True
+                            yield {
+                                "id": chat_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": requested_model,
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "delta": {
+                                            "tool_calls": [
+                                                {
+                                                    "index": call_index,
+                                                    "id": call_id,
+                                                    "type": "function",
+                                                    "function": {
+                                                        "name": tool_call_id_to_name.get(call_id, ""),
+                                                        "arguments": "",
+                                                    },
+                                                }
+                                            ]
+                                        },
+                                        "finish_reason": None,
+                                    }
+                                ],
+                            }
+
+                            if isinstance(args_value, str) and args_value:
+                                yield {
+                                    "id": chat_id,
+                                    "object": "chat.completion.chunk",
+                                    "created": created,
+                                    "model": requested_model,
+                                    "choices": [
+                                        {
+                                            "index": 0,
+                                            "delta": {
+                                                "tool_calls": [
+                                                    {
+                                                        "index": call_index,
+                                                        "function": {"arguments": args_value},
+                                                    }
+                                                ]
+                                            },
+                                            "finish_reason": None,
+                                        }
+                                    ],
+                                }
+
+                    if str(resp_payload.get("status") or "") == "requires_action":
+                        saw_tool_calls = True
             break
 
     if saw_tool_calls:
@@ -203,6 +295,81 @@ def chat_chunks_from_responses_events(
         "model": requested_model,
         "choices": [{"index": 0, "delta": {}, "finish_reason": final_finish_reason}],
     }
+
+
+def _extract_tool_calls_from_response_payload(resp_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    Best-effort extraction of tool calls from a Responses API response payload.
+
+    We support both:
+    - response.output[*] items/parts with `type="function_call"` (common)
+    - `required_action.submit_tool_outputs.tool_calls` (OpenAI-style)
+    """
+    calls: list[dict[str, Any]] = []
+
+    required_action = resp_payload.get("required_action")
+    if isinstance(required_action, dict):
+        submit = required_action.get("submit_tool_outputs")
+        if isinstance(submit, dict) and isinstance(submit.get("tool_calls"), list):
+            for tc in submit.get("tool_calls") or []:
+                if isinstance(tc, dict):
+                    calls.append(tc)
+
+    output = resp_payload.get("output")
+    if isinstance(output, list):
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "function_call":
+                calls.append(item)
+                continue
+            if item.get("type") == "message":
+                content = item.get("content")
+                if isinstance(content, list):
+                    for part in content:
+                        if isinstance(part, dict) and part.get("type") == "function_call":
+                            calls.append(part)
+
+    # Normalize into a chat-completions-like shape: {"id","type":"function","function":{"name","arguments"}}.
+    normalized: list[dict[str, Any]] = []
+    for tc in calls:
+        if not isinstance(tc, dict):
+            continue
+        # Already chat-like (required_action tool_calls)
+        if tc.get("type") == "function" and isinstance(tc.get("function"), dict):
+            fn = tc.get("function") or {}
+            normalized.append(
+                {
+                    "id": str(tc.get("id") or tc.get("call_id") or f"call_{uuid.uuid4().hex}"),
+                    "type": "function",
+                    "function": {
+                        "name": str(fn.get("name") or ""),
+                        "arguments": str(fn.get("arguments") or ""),
+                    },
+                }
+            )
+            continue
+
+        # Responses-output function_call item/part
+        if tc.get("type") == "function_call" or tc.get("type") == "tool_call":
+            name = tc.get("name")
+            args = tc.get("arguments")
+            if name is None and isinstance(tc.get("function"), dict):
+                name = tc["function"].get("name")
+            if args is None and isinstance(tc.get("function"), dict):
+                args = tc["function"].get("arguments")
+            normalized.append(
+                {
+                    "id": str(tc.get("id") or tc.get("call_id") or f"call_{uuid.uuid4().hex}"),
+                    "type": "function",
+                    "function": {
+                        "name": str(name or ""),
+                        "arguments": str(args or ""),
+                    },
+                }
+            )
+
+    return normalized
 
 
 def chat_completion_sse_events(

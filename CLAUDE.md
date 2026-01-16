@@ -10,6 +10,15 @@ LLM proxy service that translates between OpenAI's Responses API and Chat Comple
 - Use `docker-compose` to start components
 - Environment configured to run docker without sudo
 
+## Python Environment
+
+- Use the repo-local virtualenv: `source .venv/bin/activate` before running the project or tests
+
+## Development Reminder
+
+- When adding/modifying features: run scenario tests and update/add scenarios as needed
+- Keep scenarios minimal and focused (smallest request + assertions that prove the behavior)
+
 ## Dependency Documentation
 
 All external API dependencies are documented in `docs/dependencies/`:

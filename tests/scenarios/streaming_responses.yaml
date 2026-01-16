@@ -1,0 +1,32 @@
+version: "1.0"
+description: "Streaming Responses API (SSE)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Streaming responses request"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      stream: true
+      input:
+        - role: "user"
+          content: "Output the word HELLO then the word WORLD."
+    expect:
+      status_code: 200
+      response_type: "sse"
+      streaming:
+        first_chunk:
+          - path: "$.__event"
+            one_of: ["response.created", "response.output_text.delta"]
+        last_chunk:
+          - path: "$.__event"
+            value: "response.completed"
+        all_chunks:
+          - path: "$.__event"
+            type: "string"
+        aggregated_content:
+          contains: ["HELLO", "WORLD"]

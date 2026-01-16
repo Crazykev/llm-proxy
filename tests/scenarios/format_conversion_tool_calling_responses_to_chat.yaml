@@ -1,0 +1,51 @@
+version: "1.0"
+description: "Responses endpoint backed by Chat Completions API with tool calling (format conversion: responses -> chat -> responses)"
+
+requires:
+  backend_config:
+    openai_api_type: "chat_completions"
+
+tests:
+  - name: "Responses request via chat backend returns a tool call"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input:
+        - role: "user"
+          content: "What's the weather in Tokyo?"
+      tools:
+        - type: "function"
+          name: "get_weather"
+          description: "Get the current weather for a location"
+          parameters:
+            type: "object"
+            properties:
+              location:
+                type: "string"
+                description: "City name"
+            required: ["location"]
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.model"
+          value: "gpt-5.2"
+        - path: "$.status"
+          one_of: ["requires_action", "completed"]
+        # Some providers return tool calls as top-level output items (type=function_call),
+        # while others nest them under a message.content array.
+        - path: "$.output[0].type"
+          one_of: ["message", "function_call"]
+        - path: "$.output..type"
+          contains: "function_call"
+        - path: "$.output..id"
+          type: "string"
+        - path: "$.output..name"
+          value: "get_weather"
+        - path: "$.output..arguments"
+          type: "string"
+        - path: "$.output..arguments"
+          contains: "Tokyo"

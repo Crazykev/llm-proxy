@@ -4,5 +4,4 @@ services:
     ports:
       - "8000:8000"
     env_file:
-      - .env
-
+      - ${LLM_PROXY_ENV_FILE:-.env}

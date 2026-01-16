@@ -1,0 +1,25 @@
+version: "1.0"
+description: "Responses endpoint backed by Chat Completions API (format conversion: responses -> chat -> responses)"
+
+requires:
+  backend_config:
+    openai_api_type: "chat_completions"
+
+tests:
+  - name: "Responses request via chat backend"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.model"
+          value: "gpt-5.2"
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+

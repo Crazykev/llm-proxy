@@ -1,0 +1,30 @@
+version: "1.0"
+description: "Streaming Chat Completions (SSE)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Streaming chat completion"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      stream: true
+      messages:
+        - role: "user"
+          content: "Output the word HELLO then the word WORLD."
+    expect:
+      status_code: 200
+      response_type: "sse"
+      streaming:
+        first_chunk:
+          - path: "$.object"
+            value: "chat.completion.chunk"
+        all_chunks:
+          - path: "$.object"
+            value: "chat.completion.chunk"
+        aggregated_content:
+          contains: ["HELLO", "WORLD"]
+

@@ -1,0 +1,44 @@
+version: "1.0"
+description: "Non-streaming Chat Completions tool calling"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Chat completion returns a tool call"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      messages:
+        - role: "user"
+          content: "What's the weather in Tokyo?"
+      tools:
+        - type: "function"
+          function:
+            name: "get_weather"
+            description: "Get the current weather for a location"
+            parameters:
+              type: "object"
+              properties:
+                location:
+                  type: "string"
+                  description: "City name"
+              required: ["location"]
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.choices[0].finish_reason"
+          value: "tool_calls"
+        - path: "$.choices[0].message.tool_calls[0].type"
+          value: "function"
+        - path: "$.choices[0].message.tool_calls[0].id"
+          type: "string"
+        - path: "$.choices[0].message.tool_calls[0].function.name"
+          value: "get_weather"
+        - path: "$.choices[0].message.tool_calls[0].function.arguments"
+          type: "string"
+        - path: "$.choices[0].message.tool_calls[0].function.arguments"
+          contains: "Tokyo"

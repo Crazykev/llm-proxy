@@ -1,0 +1,47 @@
+version: "1.0"
+description: "Basic Responses API requests"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Simple responses request"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input:
+        - role: "user"
+          content: "Say hello in one short sentence."
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.output[0].type"
+          value: "message"
+        - path: "$.output[0].role"
+          value: "assistant"
+        - path: "$.output[0].content[0].type"
+          value: "output_text"
+        - path: "$.output[0].content[0].text"
+          type: "string"
+        - path: "$.output[0].content[0].text"
+          regex: "(?i)hello"
+
+  - name: "Responses with message input list"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
