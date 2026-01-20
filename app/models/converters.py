@@ -181,6 +181,122 @@ def convert_tool_choice_responses_to_chat(tool_choice: Any) -> Any:
     return out
 
 
+def convert_content_chat_to_responses(content: Any) -> Any:
+    """
+    Convert Chat Completions message content into Responses API content.
+
+    Rules:
+    - str/None: pass through unchanged (backward compatible).
+    - list parts:
+      - {"type":"text"} -> {"type":"input_text"}
+      - {"type":"image_url","image_url":{"url":...,"detail":...}} -> {"type":"input_image","image_url": "...", "detail": ...}
+      - unknown types: pass through unchanged
+    """
+    if not isinstance(content, list):
+        return content
+
+    out: list[Any] = []
+    for part in content:
+        if not isinstance(part, dict):
+            out.append(part)
+            continue
+
+        part_type = part.get("type")
+        if part_type == "text":
+            p = dict(part)
+            p["type"] = "input_text"
+            out.append(p)
+            continue
+
+        if part_type == "image_url":
+            nested = part.get("image_url")
+            url: Any = None
+            detail: Any = None
+
+            if isinstance(nested, dict):
+                url = nested.get("url")
+                detail = nested.get("detail")
+            elif isinstance(nested, str):
+                # Some clients may send a flat string already.
+                url = nested
+
+            # Prefer the nested detail, but support top-level detail too.
+            if detail is None and "detail" in part:
+                detail = part.get("detail")
+
+            # If we can't find a usable URL, keep the part unchanged.
+            if url is None:
+                out.append(dict(part))
+                continue
+
+            p = {k: v for k, v in part.items() if k not in ("type", "image_url")}
+            p["type"] = "input_image"
+            p["image_url"] = url
+            if detail is not None:
+                p["detail"] = detail
+            out.append(p)
+            continue
+
+        out.append(dict(part))
+
+    return out
+
+
+def convert_content_responses_to_chat(content: Any) -> Any:
+    """
+    Convert Responses API message content into Chat Completions content.
+
+    Rules:
+    - str/None: pass through unchanged (backward compatible).
+    - list parts:
+      - {"type":"input_text"} -> {"type":"text"}
+      - {"type":"input_image","image_url":"...","detail":"high"} -> {"type":"image_url","image_url":{"url":"...","detail":"high"}}
+      - unknown types: pass through unchanged
+    """
+    if not isinstance(content, list):
+        return content
+
+    out: list[Any] = []
+    for part in content:
+        if not isinstance(part, dict):
+            out.append(part)
+            continue
+
+        part_type = part.get("type")
+        if part_type == "input_text":
+            p = dict(part)
+            p["type"] = "text"
+            out.append(p)
+            continue
+
+        if part_type == "input_image":
+            image_url_val: Any = part.get("image_url")
+            detail: Any = part.get("detail")
+
+            if isinstance(image_url_val, dict):
+                # Some providers may already nest this.
+                if detail is None:
+                    detail = image_url_val.get("detail")
+                image_url_val = image_url_val.get("url")
+
+            if not isinstance(image_url_val, str):
+                out.append(dict(part))
+                continue
+
+            p = {k: v for k, v in part.items() if k not in ("type", "image_url", "detail")}
+            p["type"] = "image_url"
+            nested: dict[str, Any] = {"url": image_url_val}
+            if detail is not None:
+                nested["detail"] = detail
+            p["image_url"] = nested
+            out.append(p)
+            continue
+
+        out.append(dict(part))
+
+    return out
+
+
 def chat_to_responses(chat: ChatCompletionRequest) -> ResponseCreateRequest:
     payload = chat.model_dump(exclude_none=True)
     messages = payload.pop("messages", [])
@@ -218,7 +334,7 @@ def chat_to_responses(chat: ChatCompletionRequest) -> ResponseCreateRequest:
         if role == "assistant" and isinstance(tool_calls, list):
             # Preserve any assistant text content (if present).
             if content not in (None, ""):
-                input_value.append({"role": "assistant", "content": content})
+                input_value.append({"role": "assistant", "content": convert_content_chat_to_responses(content)})
 
             for tc in tool_calls:
                 if not isinstance(tc, dict):
@@ -251,7 +367,7 @@ def chat_to_responses(chat: ChatCompletionRequest) -> ResponseCreateRequest:
             continue
 
         # Default: keep only role + content to avoid unknown-parameter rejections upstream.
-        input_value.append({"role": role, "content": content})
+        input_value.append({"role": role, "content": convert_content_chat_to_responses(content)})
 
     if system_chunks and payload.get("instructions") is None:
         payload["instructions"] = "\n\n".join(system_chunks)
@@ -284,7 +400,15 @@ def responses_to_chat(responses: ResponseCreateRequest) -> ChatCompletionRequest
             if isinstance(item, ResponsesInputMessage):
                 item_payload: dict[str, Any] = item.model_dump(exclude_none=True)
                 item_payload.setdefault("content", item.content)
-                messages.append(ChatMessage(**{**item_payload, "role": item.role, "content": item_payload.get("content")}))
+                messages.append(
+                    ChatMessage(
+                        **{
+                            **item_payload,
+                            "role": item.role,
+                            "content": convert_content_responses_to_chat(item_payload.get("content")),
+                        }
+                    )
+                )
             elif isinstance(item, ResponseInputItem):
                 item_payload = item.model_dump(exclude_none=True)
                 item_type = item_payload.get("type")
@@ -292,7 +416,7 @@ def responses_to_chat(responses: ResponseCreateRequest) -> ChatCompletionRequest
                     messages.append(
                         ChatMessage(
                             role=str(item_payload.get("role") or "user"),
-                            content=item_payload.get("content"),
+                            content=convert_content_responses_to_chat(item_payload.get("content")),
                             name=item_payload.get("name"),
                         )
                     )
@@ -329,7 +453,7 @@ def responses_to_chat(responses: ResponseCreateRequest) -> ChatCompletionRequest
                     messages.append(
                         ChatMessage(
                             role=str(item_payload.get("role") or "user"),
-                            content=item_payload.get("content"),
+                            content=convert_content_responses_to_chat(item_payload.get("content")),
                             name=item_payload.get("name"),
                         )
                     )
@@ -362,6 +486,7 @@ def responses_to_chat(responses: ResponseCreateRequest) -> ChatCompletionRequest
                 else:
                     item_payload.setdefault("role", "user")
                     item_payload.setdefault("content", None)
+                    item_payload["content"] = convert_content_responses_to_chat(item_payload.get("content"))
                     messages.append(ChatMessage(**item_payload))
 
     if isinstance(instructions, str) and instructions.strip():

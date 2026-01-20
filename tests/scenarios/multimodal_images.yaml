@@ -1,0 +1,145 @@
+version: "1.0"
+description: "Multimodal image content support across Chat Completions <-> Responses conversions"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Chat: single image (data URL)"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      messages:
+        - role: "user"
+          content:
+            - type: "text"
+              text: "Reply with exactly: OK"
+            - type: "image_url"
+              image_url:
+                url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABw4pVUAAAApElEQVR42u3RQREAAAjDsEnH+bDBcXnUQJNMq0OZAERAgAgIEAEBIiBATAAiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAICxAQgAgJEQIAIyPcWbzhfkALbuLIAAAAASUVORK5CYII="
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "chat.completion"
+        - path: "$.choices[0].message.content"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Chat: image with detail=high"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      messages:
+        - role: "user"
+          content:
+            - type: "text"
+              text: "Reply with exactly: OK"
+            - type: "image_url"
+              image_url:
+                url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABw4pVUAAAApElEQVR42u3RQREAAAjDsEnH+bDBcXnUQJNMq0OZAERAgAgIEAEBIiBATAAiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAICxAQgAgJEQIAIyPcWbzhfkALbuLIAAAAASUVORK5CYII="
+                detail: "high"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "chat.completion"
+        - path: "$.choices[0].message.content"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Chat: multiple images"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      messages:
+        - role: "user"
+          content:
+            - type: "text"
+              text: "Reply with exactly: OK"
+            - type: "image_url"
+              image_url:
+                url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABw4pVUAAAApElEQVR42u3RQREAAAjDsEnH+bDBcXnUQJNMq0OZAERAgAgIEAEBIiBATAAiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAICxAQgAgJEQIAIyPcWbzhfkALbuLIAAAAASUVORK5CYII="
+                detail: "low"
+            - type: "image_url"
+              image_url:
+                url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABw4pVUAAAApElEQVR42u3RQREAAAjDsEnH+bDBcXnUQJNMq0OZAERAgAgIEAEBIiBATAAiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAICxAQgAgJEQIAIyPcWbzhfkALbuLIAAAAASUVORK5CYII="
+                detail: "high"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "chat.completion"
+        - path: "$.choices[0].message.content"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Responses: single image (data URL)"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      input:
+        - role: "user"
+          content:
+            - type: "input_text"
+              text: "Reply with exactly: OK"
+            - type: "input_image"
+              image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABw4pVUAAAApElEQVR42u3RQREAAAjDsEnH+bDBcXnUQJNMq0OZAERAgAgIEAEBIiBATAAiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAICxAQgAgJEQIAIyPcWbzhfkALbuLIAAAAASUVORK5CYII="
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Responses: image with detail=high"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      input:
+        - role: "user"
+          content:
+            - type: "input_text"
+              text: "Reply with exactly: OK"
+            - type: "input_image"
+              image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAYAAABw4pVUAAAApElEQVR42u3RQREAAAjDsEnH+bDBcXnUQJNMq0OZAERAgAgIEAEBIiBATAAiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAIiIEAEBIiAABEQIAICxAQgAgJEQIAIyPcWbzhfkALbuLIAAAAASUVORK5CYII="
+              detail: "high"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Backward compatibility: Chat string content"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      messages:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "chat.completion"
+        - path: "$.choices[0].message.content"
+          regex: "^\\s*OK\\s*$"
