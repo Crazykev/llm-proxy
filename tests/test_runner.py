@@ -11,6 +11,13 @@ if TYPE_CHECKING:
     from tests.lib.scenario_loader import ScenarioFile, ScenarioLoader, TestCase
 
 
+# Default test models per provider
+PROVIDER_DEFAULT_MODELS: dict[str, str] = {
+    "openai": "gpt-5.2",
+    "gemini": "gemini-3-flash-preview",
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv or sys.argv[1:])
     root = Path(__file__).resolve().parents[1]
@@ -48,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
 
     backend_overrides = _parse_backend_overrides(args.backend or [])
     effective_backend = _effective_backend_config(backend_overrides)
+    backend_provider = _extract_provider_from_backend(backend_overrides)
 
     reporter = TestReporter(verbose=args.verbose)
     orchestrator: DockerOrchestrator | None = None
@@ -90,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
                     reporter=reporter,
                     validator=validator,
                     stream_validator=stream_validator,
+                    backend_provider=backend_provider,
                 )
 
     finally:
@@ -161,6 +170,23 @@ def _parse_backend_overrides(pairs: list[str]) -> dict[str, str]:
     return out
 
 
+def _extract_provider_from_backend(backend_overrides: dict[str, str]) -> str | None:
+    """Extract the provider from backend config overrides.
+
+    Args:
+        backend_overrides: Dict like {"LLM_PROXY_BACKEND_OPENAI_API_TYPE": "responses"}
+
+    Returns:
+        Provider name ("openai" or "gemini") or None if not specified
+    """
+    for key in backend_overrides:
+        if key.startswith("LLM_PROXY_BACKEND_"):
+            # Extract provider from key: LLM_PROXY_BACKEND_OPENAI_API_TYPE → openai
+            provider_part = key.replace("LLM_PROXY_BACKEND_", "").replace("_API_TYPE", "")
+            return provider_part.lower()
+    return None
+
+
 def _effective_backend_config(overrides: dict[str, str]) -> dict[str, str]:
     # Used only for scenario compatibility checks.
     return {
@@ -213,20 +239,29 @@ def _run_test_case(
     reporter: TestReporter,
     validator: ResponseValidator,
     stream_validator: StreamingValidator,
+    backend_provider: str | None = None,
 ) -> None:
+    # Override model based on backend provider if specified
+    request_data = dict(test.request)
+
+    if backend_provider and "model" in request_data:
+        default_model = PROVIDER_DEFAULT_MODELS.get(backend_provider)
+        if default_model:
+            request_data["model"] = default_model
+
     started = time.time()
     try:
         if test.is_streaming:
             from tests.lib.streaming_validator import StreamingValidationInput
 
-            sresp = client.request_streaming(test.method, test.endpoint, test.request)
+            sresp = client.request_streaming(test.method, test.endpoint, request_data)
             expect = dict(test.expect)
             result = stream_validator.validate(
                 StreamingValidationInput(status_code=sresp.status_code, events=sresp.events),
                 expect,
             )
         else:
-            resp = client.request(test.method, test.endpoint, test.request)
+            resp = client.request(test.method, test.endpoint, request_data)
             result = validator.validate(resp, test.expect)
     except Exception as exc:
         reporter.record(
