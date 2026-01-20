@@ -88,6 +88,11 @@ def _apply_provider_api_base(payload: dict[str, Any], *, resolved_model: str, se
             payload["api_base"] = base
 
 
+def _strip_temperature(payload: dict[str, Any], *, settings: Settings) -> None:
+    if settings.strip_temperature:
+        payload.pop("temperature", None)
+
+
 def create_responses_api(request: ResponseCreateRequest, *, settings: Settings) -> Any:
     payload = request.model_dump(exclude_none=True)
     requested_model = str(payload.get("model", request.model))
@@ -104,6 +109,7 @@ def create_responses_api(request: ResponseCreateRequest, *, settings: Settings) 
     if tool_choice is not None:
         payload["tool_choice"] = tool_choice
     _apply_provider_api_base(payload, resolved_model=resolved_model, settings=settings)
+    _strip_temperature(payload, settings=settings)
 
     try:
         resp = litellm.responses(**payload)  # type: ignore[attr-defined]
@@ -131,6 +137,7 @@ def stream_responses_api(request: ResponseCreateRequest, *, settings: Settings) 
     if tool_choice is not None:
         payload["tool_choice"] = tool_choice
     _apply_provider_api_base(payload, resolved_model=resolved_model, settings=settings)
+    _strip_temperature(payload, settings=settings)
 
     try:
         events = litellm.responses(**payload)  # type: ignore[attr-defined]
@@ -158,6 +165,7 @@ def create_chat_completion(request: ChatCompletionRequest, *, settings: Settings
     payload.pop("stream", None)
     payload.pop("stream_options", None)
     _apply_provider_api_base(payload, resolved_model=resolved_model, settings=settings)
+    _strip_temperature(payload, settings=settings)
 
     try:
         resp = litellm.completion(**payload)
@@ -192,6 +200,7 @@ def stream_chat_completion(request: ChatCompletionRequest, *, settings: Settings
     payload["stream"] = True
     payload.pop("stream_options", None)
     _apply_provider_api_base(payload, resolved_model=resolved_model, settings=settings)
+    _strip_temperature(payload, settings=settings)
 
     try:
         return litellm.completion(**payload)

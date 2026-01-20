@@ -7,6 +7,7 @@ This directory contains scenario definitions for `tests/test_runner.py`.
 ```yaml
 version: "1.0"
 description: "What this scenario covers"
+tags: ["compatibility"]              # optional: list of tags for filtering (e.g. compatibility)
 
 requires:
   backend_config:
@@ -25,6 +26,9 @@ tests:
     expect:
       status_code: 200
       response_type: "json"           # json|sse
+      capture:                        # optional: capture JSONPath values into scenario vars
+        - name: "resp_id"
+          path: "$.id"
       schema:                         # JSONPath rules (non-streaming only)
         - path: "$.choices[0].message.content"
           type: "string"
@@ -52,6 +56,33 @@ tests:
           contains: ["HELLO", "WORLD"]
 ```
 
+## Tags
+
+Scenarios may include an optional top-level `tags` field:
+
+```yaml
+tags: ["compatibility"]
+```
+
+Tags are used by `tests/test_runner.py` to include/exclude groups of scenarios.
+
+Examples:
+
+```bash
+# Default: run all scenarios except those tagged "compatibility"
+python tests/test_runner.py
+
+# Run only compatibility scenarios
+python tests/test_runner.py --tags compatibility
+
+# Run all scenarios (including compatibility)
+python tests/test_runner.py --exclude-tags ''
+
+# Exclude multiple tags (comma-separated or repeatable)
+python tests/test_runner.py --exclude-tags compatibility,flaky
+python tests/test_runner.py --exclude-tags compatibility --exclude-tags flaky
+```
+
 ## Streaming event notes
 
 The proxy emits two common SSE shapes:
@@ -66,4 +97,30 @@ streaming:
   all_chunks:
     - path: "$.__event"
       value: "response.output_text.delta"
+
+## Capturing values across tests (within a scenario)
+
+Non-streaming tests can capture values from the JSON response body and reference them in later requests using `${var}` substitution:
+
+```yaml
+tests:
+  - name: "First request"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request: { model: "gpt-4o", input: "Hello" }
+    expect:
+      status_code: 200
+      capture:
+        - name: "prev_id"
+          path: "$.id"
+
+  - name: "Second request"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-4o"
+      previous_response_id: "${prev_id}"
+      input: "Continue"
+    expect:
+      status_code: 200
 ```

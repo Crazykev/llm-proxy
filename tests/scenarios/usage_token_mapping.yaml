@@ -1,0 +1,66 @@
+version: "1.0"
+description: "Usage token mapping between Responses usage and Chat Completions usage"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Responses usage includes input/output/total tokens (if provided)"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.usage"
+          optional: true
+          type: "object"
+        - path: "$.usage.input_tokens"
+          optional: true
+          type: "integer"
+        - path: "$.usage.output_tokens"
+          optional: true
+          type: "integer"
+        - path: "$.usage.total_tokens"
+          optional: true
+          type: "integer"
+        - path: "$.usage.reasoning_tokens"
+          optional: true
+          type: "integer"
+        - path: "$.usage.cached_tokens"
+          optional: true
+          type: "integer"
+
+  - name: "Chat usage includes prompt/completion/total tokens (if provided)"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      messages:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.usage"
+          optional: true
+          type: "object"
+        - path: "$.usage.prompt_tokens"
+          optional: true
+          type: "integer"
+        - path: "$.usage.completion_tokens"
+          optional: true
+          type: "integer"
+        - path: "$.usage.total_tokens"
+          optional: true
+          type: "integer"

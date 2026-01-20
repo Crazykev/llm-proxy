@@ -1,0 +1,68 @@
+version: "1.0"
+description: "Responses API request field coverage (native Responses backend)"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Responses request includes instructions/modalities/reasoning/tools"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      instructions: "You are a terse assistant."
+      modalities: ["text"]
+      reasoning:
+        effort: "low"
+      text:
+        format:
+          type: "text"
+      tools: []
+      tool_choice: "auto"
+      parallel_tool_calls: true
+      metadata:
+        scenario: "field_coverage_responses"
+      temperature: 0
+      top_p: 1
+      max_tokens: 64
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.output[0].type"
+          value: "message"
+        - path: "$.output[0].role"
+          value: "assistant"
+        - path: "$.output[0].content[0].type"
+          value: "output_text"
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+        - path: "$.metadata"
+          optional: true
+          type: "object"
+
+  - name: "Responses request includes max_completion_tokens"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      instructions: "Reply with exactly: OK"
+      max_completion_tokens: 64
+      input:
+        - role: "user"
+          content: "OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "response"
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"

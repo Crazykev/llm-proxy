@@ -24,9 +24,21 @@ def main(argv: list[str] | None = None) -> int:
 
     scenarios_dir = (root / "tests" / "scenarios") if args.scenarios_dir is None else Path(args.scenarios_dir)
 
+    include_tags = _parse_tag_args(args.tags or [])
+    if args.exclude_tags is None:
+        # Default behavior: skip known-backend-compatibility scenarios unless explicitly requested.
+        exclude_tags = set() if include_tags else {"compatibility"}
+    else:
+        exclude_tags = _parse_tag_args(args.exclude_tags)
+
     if args.list:
-        for name in _list_scenarios(scenarios_dir):
-            print(name.strip())
+        from tests.lib.scenario_loader import ScenarioLoader
+
+        loader = ScenarioLoader(scenarios_dir=scenarios_dir)
+        scenarios = _load_requested_scenarios(loader, scenarios_dir, args.scenarios)
+        scenarios = _filter_scenarios_by_tags(scenarios, include=include_tags, exclude=exclude_tags)
+        for s in scenarios:
+            print(s.path.stem.strip())
         return 0
 
     try:
@@ -71,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     stream_validator = StreamingValidator()
 
     scenarios = _load_requested_scenarios(loader, scenarios_dir, args.scenarios)
+    scenarios = _filter_scenarios_by_tags(scenarios, include=include_tags, exclude=exclude_tags)
     reporter.start_test_run(total_scenarios=len(scenarios))
 
     try:
@@ -90,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
                     reporter.record(scenario=scenario_name, test=t.name, status="skip", details=reason)
                 continue
 
+            scenario_vars: dict[str, Any] = {}
             for t in scenario.tests:
                 _run_test_case(
                     client=client,
@@ -99,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
                     validator=validator,
                     stream_validator=stream_validator,
                     backend_provider=backend_provider,
+                    scenario_vars=scenario_vars,
                 )
 
     finally:
@@ -122,9 +137,21 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         action="append",
         help="Backend config override like 'openai:responses' or 'gemini:chat_completions' (repeatable)",
     )
+    p.add_argument(
+        "--tags",
+        action="append",
+        help="Run only scenarios with any of these tags (repeatable, comma-separated)",
+    )
+    p.add_argument(
+        "--exclude-tags",
+        action="append",
+        default=None,
+        help='Exclude scenarios with any of these tags (repeatable, comma-separated). Default: exclude "compatibility".',
+    )
     p.add_argument("--compose-file", help="Path to docker-compose.yml")
     p.add_argument("--scenarios-dir", help="Path to scenarios directory")
     return p.parse_args(argv)
+
 
 def _list_scenarios(scenarios_dir: Path) -> list[str]:
     if not scenarios_dir.exists():
@@ -209,6 +236,32 @@ def _load_requested_scenarios(loader: ScenarioLoader, scenarios_dir: Path, reque
     return scenarios
 
 
+def _parse_tag_args(values: list[str]) -> set[str]:
+    out: set[str] = set()
+    for v in values:
+        if v is None:
+            continue
+        for part in str(v).split(","):
+            s = part.strip().lower()
+            if s:
+                out.add(s)
+    return out
+
+
+def _filter_scenarios_by_tags(
+    scenarios: list[ScenarioFile], *, include: set[str], exclude: set[str]
+) -> list[ScenarioFile]:
+    out: list[ScenarioFile] = []
+    for s in scenarios:
+        scenario_tags = set(getattr(s, "tags", []) or [])
+        if include and not (scenario_tags & include):
+            continue
+        if exclude and (scenario_tags & exclude):
+            continue
+        out.append(s)
+    return out
+
+
 def _scenario_compatible_with_backend(scenario: ScenarioFile, backend: dict[str, str]) -> bool:
     requires = scenario.requires.get("backend_config") or {}
     if not isinstance(requires, dict):
@@ -240,6 +293,7 @@ def _run_test_case(
     validator: ResponseValidator,
     stream_validator: StreamingValidator,
     backend_provider: str | None = None,
+    scenario_vars: dict[str, Any] | None = None,
 ) -> None:
     # Override model based on backend provider if specified
     request_data = dict(test.request)
@@ -249,7 +303,11 @@ def _run_test_case(
         if default_model:
             request_data["model"] = default_model
 
+    if scenario_vars:
+        request_data = _substitute_vars(request_data, scenario_vars)
+
     started = time.time()
+    resp_json: Any = None
     try:
         if test.is_streaming:
             from tests.lib.streaming_validator import StreamingValidationInput
@@ -263,6 +321,10 @@ def _run_test_case(
         else:
             resp = client.request(test.method, test.endpoint, request_data)
             result = validator.validate(resp, test.expect)
+            try:
+                resp_json = resp.json()
+            except Exception:
+                resp_json = None
     except Exception as exc:
         reporter.record(
             scenario=scenario_name,
@@ -276,6 +338,8 @@ def _run_test_case(
 
     duration_ms = int((time.time() - started) * 1000)
     if result.passed:
+        if scenario_vars is not None and isinstance(resp_json, (dict, list)):
+            _apply_captures(expectations=test.expect, payload=resp_json, scenario_vars=scenario_vars)
         reporter.record(scenario=scenario_name, test=test.name, status="pass", duration_ms=duration_ms)
     else:
         reporter.record(
@@ -286,6 +350,51 @@ def _run_test_case(
             duration_ms=duration_ms,
             errors=result.errors,
         )
+
+
+def _substitute_vars(obj: Any, vars: dict[str, Any]) -> Any:
+    if isinstance(obj, str):
+        # Exact match: allow non-string substitution.
+        if obj.startswith("${") and obj.endswith("}") and obj.count("${") == 1:
+            key = obj[2:-1]
+            if key in vars:
+                return vars[key]
+        # Inline: string substitution.
+        out = obj
+        for k, v in vars.items():
+            out = out.replace("${" + k + "}", str(v))
+        return out
+    if isinstance(obj, list):
+        return [_substitute_vars(v, vars) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _substitute_vars(v, vars) for k, v in obj.items()}
+    return obj
+
+
+def _apply_captures(*, expectations: dict[str, Any], payload: Any, scenario_vars: dict[str, Any]) -> None:
+    captures = expectations.get("capture") or []
+    if not captures or not isinstance(captures, list):
+        return
+    try:
+        from jsonpath_ng import parse as jsonpath_parse
+    except Exception:
+        return
+    for cap in captures:
+        if not isinstance(cap, dict):
+            continue
+        name = cap.get("name")
+        path = cap.get("path")
+        if not isinstance(name, str) or not name:
+            continue
+        if not isinstance(path, str) or not path:
+            continue
+        try:
+            expr = jsonpath_parse(path)
+            matches = [m.value for m in expr.find(payload)]
+        except Exception:
+            continue
+        if matches:
+            scenario_vars[name] = matches[0]
 
 
 if __name__ == "__main__":

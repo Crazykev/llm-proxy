@@ -1,0 +1,33 @@
+version: "1.0"
+description: "Advanced streaming scenarios (Responses SSE event shapes)"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Responses streaming emits output_text deltas and completion"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      stream: true
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "sse"
+      streaming:
+        any_chunks:
+          - path: "$.__event"
+            value: "response.output_text.delta"
+          - path: "$.__event"
+            value: "response.completed"
+        all_chunks:
+          - path: "$.__event"
+            type: "string"
+        aggregated_content:
+          contains: ["OK"]

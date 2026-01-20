@@ -1,0 +1,52 @@
+version: "1.0"
+description: "Responses API error handling (request validation)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Missing required field: model"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      input: "Hello"
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+        - path: "$.error.code"
+          value: "validation_error"
+
+  - name: "Missing required field: input"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+        - path: "$.error.code"
+          value: "validation_error"
+
+  - name: "Invalid type: input must be string or array"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input:
+        key: "value"
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+        - path: "$.error.code"
+          value: "validation_error"
+

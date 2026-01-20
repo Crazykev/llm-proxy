@@ -1,0 +1,62 @@
+version: "1.0"
+description: "Responses reasoning field support (effort levels)"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Reasoning effort=low"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      reasoning:
+        effort: "low"
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Reasoning effort=medium"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      reasoning:
+        effort: "medium"
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Reasoning effort=high"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      reasoning:
+        effort: "high"
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"

@@ -36,6 +36,8 @@ class ChatCompletionResponse(BaseModel):
     object: Literal["chat.completion"] = "chat.completion"
     created: int
     model: str
+    system_fingerprint: str | None = None
+    service_tier: Literal["default", "scale"] | None = None
     choices: list[ChatCompletionChoice]
     usage: ChatCompletionUsage | None = None
 
@@ -65,4 +67,4 @@ class ChatCompletionChunk(BaseModel):
     model: str
     choices: list[ChatCompletionChunkChoice]
     system_fingerprint: str | None = None
-
+    service_tier: Literal["default", "scale"] | None = None

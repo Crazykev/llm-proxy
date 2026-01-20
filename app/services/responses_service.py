@@ -18,6 +18,7 @@ from app.models.responses_api import ResponseCreateRequest
 from app.services.llm_service import (
     _apply_provider_api_base,
     _raise_as_proxy_error,
+    _strip_temperature,
     backend_api_type_for_resolved_model,
     create_responses_api,
     resolve_model,
@@ -55,6 +56,7 @@ def create_response(request: ResponseCreateRequest, *, settings: Settings) -> An
     chat_payload.pop("stream", None)
     chat_payload.pop("stream_options", None)
     _apply_provider_api_base(chat_payload, resolved_model=resolved, settings=settings)
+    _strip_temperature(chat_payload, settings=settings)
     try:
         chat_resp = litellm.completion(**chat_payload)
     except Exception as exc:
@@ -92,6 +94,7 @@ def stream_response_via_chat_chunks(
     payload["stream"] = True
     payload.pop("stream_options", None)
     _apply_provider_api_base(payload, resolved_model=resolved, settings=settings)
+    _strip_temperature(payload, settings=settings)
     try:
         return litellm.completion(**payload)
     except Exception as exc:

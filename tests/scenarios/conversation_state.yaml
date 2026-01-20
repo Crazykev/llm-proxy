@@ -1,0 +1,46 @@
+version: "1.0"
+description: "Responses conversation state via previous_response_id"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Create initial response and capture id"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      input:
+        - role: "user"
+          content: "The secret token is KZVX-17. Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      capture:
+        - name: "prev_id"
+          path: "$.id"
+      schema:
+        - path: "$.id"
+          type: "string"
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Continue with previous_response_id"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      previous_response_id: "${prev_id}"
+      input:
+        - role: "user"
+          content: "What is the secret token? Reply with exactly: KZVX-17"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*KZVX-17\\s*$"

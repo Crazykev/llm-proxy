@@ -1,0 +1,72 @@
+version: "1.0"
+description: "Status/finish_reason mapping across Responses <-> Chat conversions"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Completed response maps to chat finish_reason=stop (or length)"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      messages:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.choices[0].finish_reason"
+          one_of: ["stop", "length"]
+        - path: "$.choices[0].message.content"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Requires_action response maps to chat finish_reason=tool_calls"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      messages:
+        - role: "user"
+          content: "Call get_weather for Boston, then stop."
+      tools:
+        - type: "function"
+          function:
+            name: "get_weather"
+            description: "Get weather for a city"
+            parameters:
+              type: "object"
+              properties:
+                city:
+                  type: "string"
+              required: ["city"]
+      tool_choice: "auto"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.choices[0].finish_reason"
+          value: "tool_calls"
+        - path: "$.choices[0].message.tool_calls[0].function.name"
+          value: "get_weather"
+
+  - name: "Incompletion maps to chat finish_reason=length when truncated"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      max_tokens: 1
+      messages:
+        - role: "user"
+          content: "Write a long paragraph. Keep going."
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.choices[0].finish_reason"
+          one_of: ["length", "stop"]

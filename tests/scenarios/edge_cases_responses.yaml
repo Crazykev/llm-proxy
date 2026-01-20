@@ -1,0 +1,54 @@
+version: "1.0"
+description: "Responses API edge cases (validation + upstream errors)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Empty input array (upstream likely rejects)"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input: []
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+
+  - name: "Typed input item: message"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input:
+        - type: "message"
+          role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Empty tools array with explicit tool_choice"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+      tools: []
+      tool_choice: "none"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+

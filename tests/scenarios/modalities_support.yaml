@@ -1,0 +1,42 @@
+version: "1.0"
+description: "Responses modalities field support"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Modalities text-only"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      modalities: ["text"]
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"
+
+  - name: "Modalities text+image declared (text input only)"
+    endpoint: "/v1/responses"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      temperature: 0
+      modalities: ["text", "image"]
+      input:
+        - role: "user"
+          content: "Reply with exactly: OK"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.output[0].content[0].text"
+          regex: "^\\s*OK\\s*$"

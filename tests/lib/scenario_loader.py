@@ -22,6 +22,7 @@ class TestCase:
 class ScenarioFile:
     version: str
     description: str
+    tags: list[str]
     requires: dict[str, Any]
     tests: list[TestCase]
     path: Path
@@ -66,6 +67,7 @@ class ScenarioLoader:
 
         version = str(raw.get("version") or "1.0")
         description = str(raw.get("description") or "").strip()
+        tags = self._parse_tags(raw.get("tags"), path=path)
         requires = raw.get("requires") or {}
         tests_raw = raw.get("tests") or []
 
@@ -85,10 +87,33 @@ class ScenarioLoader:
         return ScenarioFile(
             version=version,
             description=description,
+            tags=tags,
             requires=requires,
             tests=tests,
             path=path,
         )
+
+    def _parse_tags(self, raw_tags: Any, *, path: Path) -> list[str]:
+        if raw_tags is None:
+            return []
+        if isinstance(raw_tags, str):
+            tags_in: list[Any] = [raw_tags]
+        elif isinstance(raw_tags, list):
+            tags_in = raw_tags
+        else:
+            raise ValueError(f"Scenario tags must be a string or list of strings: {path}")
+
+        out: list[str] = []
+        seen: set[str] = set()
+        for t in tags_in:
+            if not isinstance(t, str):
+                raise ValueError(f"Scenario tags must contain only strings: {path}")
+            s = t.strip().lower()
+            if not s or s in seen:
+                continue
+            seen.add(s)
+            out.append(s)
+        return out
 
     def _parse_test_case(self, t: dict[str, Any], *, path: Path, index: int) -> TestCase:
         name = str(t.get("name") or f"test_{index}").strip()
@@ -128,4 +153,3 @@ class ScenarioLoader:
         if path.suffix.lower() == ".json":
             return json.loads(path.read_text(encoding="utf-8"))
         raise ValueError(f"Unsupported scenario file extension: {path.suffix}")
-

@@ -1,0 +1,51 @@
+version: "1.0"
+description: "Chat Completions request field coverage (proxy -> Responses backend)"
+tags: ["compatibility"]
+
+requires:
+  backend_config:
+    openai_api_type: "responses"
+
+tests:
+  - name: "Chat request includes common OpenAI fields"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      messages:
+        - role: "system"
+          content: "You are a terse assistant."
+        - role: "user"
+          content: "Reply with exactly: OK"
+      temperature: 0
+      top_p: 1
+      frequency_penalty: 0.1
+      presence_penalty: 0.1
+      logit_bias:
+        "0": 0
+      n: 1
+      seed: 123
+      stop: ["<STOP>"]
+      logprobs: true
+      top_logprobs: 2
+      parallel_tool_calls: true
+      service_tier: "auto"
+      store: false
+      metadata:
+        scenario: "field_coverage_chat"
+    expect:
+      status_code: 200
+      response_type: "json"
+      schema:
+        - path: "$.object"
+          value: "chat.completion"
+        - path: "$.choices[0].message.role"
+          value: "assistant"
+        - path: "$.choices[0].message.content"
+          regex: "^\\s*OK\\s*$"
+        - path: "$.system_fingerprint"
+          optional: true
+          type: "string"
+        - path: "$.service_tier"
+          optional: true
+          type: "string"

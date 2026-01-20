@@ -1,0 +1,53 @@
+version: "1.0"
+description: "Chat Completions error handling (request validation)"
+
+requires:
+  backend_config:
+    openai_api_type: "any"
+
+tests:
+  - name: "Missing required field: model"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      messages:
+        - role: "user"
+          content: "Hello"
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+        - path: "$.error.code"
+          value: "validation_error"
+
+  - name: "Missing required field: messages"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+        - path: "$.error.code"
+          value: "validation_error"
+
+  - name: "Invalid type: messages must be array"
+    endpoint: "/v1/chat/completions"
+    method: "POST"
+    request:
+      model: "gpt-5.2"
+      messages: "not-an-array"
+    expect:
+      status_code: 400
+      response_type: "json"
+      schema:
+        - path: "$.error.type"
+          value: "invalid_request_error"
+        - path: "$.error.code"
+          value: "validation_error"
+

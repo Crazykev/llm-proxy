@@ -63,6 +63,10 @@ class Settings(BaseSettings):
         default=True,
         description="Patch LiteLLM logging to avoid rewriting Responses API usage into chat usage (prevents Pydantic warnings).",
     )
+    strip_temperature: bool = Field(
+        default=True,
+        description="Strip `temperature` from upstream LiteLLM payloads for backend compatibility (env: LLM_PROXY_STRIP_TEMPERATURE).",
+    )
 
     def get_api_keys(self) -> list[str]:
         keys = [k.strip() for k in self.api_keys.split(",") if k.strip()]
